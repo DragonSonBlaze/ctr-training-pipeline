@@ -21,3 +21,7 @@ __pycache__/
 
 # OS
 .DS_Store
+
+# JVM crash reports written to the working directory
+hs_err_pid*.log
+replay_pid*.log

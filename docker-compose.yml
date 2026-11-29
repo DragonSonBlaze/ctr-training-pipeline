@@ -34,7 +34,9 @@ x-airflow-common: &airflow-common
     CTR_DATA_DIR: /opt/ctr/data
     CTR_PYTHON: /opt/ctr-venv/bin/python
     PYSPARK_PYTHON: /opt/ctr-venv/bin/python
-    SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY}
+    # The Docker VM holds about 8 GB for every container, so the Spark driver inside Airflow
+    # gets less than it does on the Mac. The Mac's own runs keep using SPARK_DRIVER_MEMORY.
+    SPARK_DRIVER_MEMORY: ${AIRFLOW_SPARK_DRIVER_MEMORY:-4g}
     MLFLOW_TRACKING_URI: http://mlflow:5000
     CTR_MONITORING_DSN: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/monitoring
   volumes:

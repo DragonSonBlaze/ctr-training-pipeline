@@ -21,7 +21,9 @@ from ctr_pipeline.errors import MissingInputError
 logger = logging.getLogger(__name__)
 
 UINT64_MODULUS = 2**64
-DEFAULT_BATCH_ROWS = 500_000
+# This runs in the same process as the Spark driver, so the batches stay small to leave
+# memory for the JVM when the fingerprint follows the Parquet write.
+DEFAULT_BATCH_ROWS = 100_000
 
 
 def day_fingerprint(folder: Path, batch_rows: int = DEFAULT_BATCH_ROWS) -> str:

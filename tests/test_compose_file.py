@@ -109,3 +109,8 @@ def test_mlflow_accepts_the_service_name_and_localhost_only() -> None:
     assert "mlflow:5000" in hosts, "Airflow tasks reach MLflow as mlflow:5000"
     assert "localhost:*" in hosts, "the Mac reaches MLflow through localhost"
     assert "*" not in hosts, "--allowed-hosts must not accept every host"
+
+
+def test_airflow_spark_driver_memory_fits_the_docker_vm() -> None:
+    env = _env("airflow-scheduler")
+    assert env["SPARK_DRIVER_MEMORY"] == "${AIRFLOW_SPARK_DRIVER_MEMORY:-4g}"
