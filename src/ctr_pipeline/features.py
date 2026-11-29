@@ -33,6 +33,7 @@ from ctr_pipeline.config import (
 )
 from ctr_pipeline.contracts import FEATURE_COLUMNS, RAW_COLUMNS
 from ctr_pipeline.errors import MissingInputError, PipelineError
+from ctr_pipeline.fingerprint import day_fingerprint
 from ctr_pipeline.hourly_load import is_day_complete
 from ctr_pipeline.spark import get_spark
 
@@ -197,6 +198,8 @@ def build_training_set(date: str, require_complete_history: bool = True) -> Buil
         "feature_alpha": FEATURE_ALPHA,
         "created_at": datetime.now(UTC).isoformat(),
     }
+    # Fingerprint the files just written, so the manifest describes what is on disk.
+    manifest["content_fingerprint"] = day_fingerprint(settings.training_dir / f"dt={date}")
     _write_manifest(settings.manifests_dir, date, manifest)
     logger.info("wrote %d training rows for %s to %s", rows, date, settings.training_dir)
     return BuildResult(

@@ -2,7 +2,9 @@
 
 The dataset is a manifest, not a copy. Each split lists its days, and the rows stay in the
 per-day folders that build-training-set wrote. The manifest records the row and click counts
-and the sha256 of each day's manifest, so a rebuilt day gives a new version.
+and the sha256 of each day's manifest. The version follows the data and the feature settings,
+not the build time: each day's manifest is hashed without created_at, and it carries a content
+fingerprint of the Parquet rows, so the same data gives the same version.
 
 Input:  data/training/v1/dt=D/ plus data/training/v1/_manifests/D.json
 Output: data/datasets/<version>/dataset.json
@@ -80,23 +82,37 @@ def _check_split_days(days_by_split: dict[str, list[str]]) -> None:
             )
 
 
-def _read_day_manifests(days: list[str]) -> dict[str, bytes]:
-    """The raw bytes of each day's manifest. Names every day whose manifest is missing."""
+def _read_day_manifests(days: list[str]) -> dict[str, dict]:
+    """Each day's manifest. Names every day whose manifest is missing or has no fingerprint."""
     manifests_dir = get_settings().manifests_dir
     missing = [day for day in days if not (manifests_dir / f"{day}.json").exists()]
     if missing:
         raise MissingInputError(f"no training set manifest for: {', '.join(missing)}")
-    return {day: (manifests_dir / f"{day}.json").read_bytes() for day in days}
+    manifests = {day: json.loads((manifests_dir / f"{day}.json").read_text()) for day in days}
+    # Manifests written before fingerprints existed cannot be versioned by content, so refuse them.
+    unfingerprinted = [day for day in days if "content_fingerprint" not in manifests[day]]
+    if unfingerprinted:
+        raise PipelineError(
+            f"manifests for {', '.join(unfingerprinted)} have no content_fingerprint; "
+            "rebuild them with build-training-set"
+        )
+    return manifests
+
+
+def _canonical_manifest(manifest: dict) -> bytes:
+    """A day manifest as sorted-key JSON without created_at, so a rebuild keeps the same bytes."""
+    content = {key: value for key, value in manifest.items() if key != "created_at"}
+    return json.dumps(content, sort_keys=True).encode()
 
 
 def dataset_version(days_by_split: dict[str, list[str]]) -> str:
-    """Name the dataset by its split definition and by the content of every day's manifest."""
+    """Name the dataset by its split definition and by each day's canonical manifest."""
     all_days = [day for split in config.SPLITS for day in days_by_split[split]]
     manifests = _read_day_manifests(all_days)
     digest = hashlib.sha256()
     digest.update(json.dumps(days_by_split, sort_keys=True).encode())
     for day in all_days:
-        digest.update(manifests[day])
+        digest.update(_canonical_manifest(manifests[day]))
     return f"ds-{digest.hexdigest()[:12]}"
 
 
@@ -125,7 +141,9 @@ def _split_block(days: list[str]) -> dict:
         "rows": rows,
         "clicks": clicks,
         "click_rate": clicks / rows,
-        "day_manifest_sha256": {day: hashlib.sha256(manifests[day]).hexdigest() for day in days},
+        "day_manifest_sha256": {
+            day: hashlib.sha256(_canonical_manifest(manifests[day])).hexdigest() for day in days
+        },
     }
 
 

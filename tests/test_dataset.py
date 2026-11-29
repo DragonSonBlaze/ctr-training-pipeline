@@ -68,14 +68,33 @@ def test_version_is_stable_for_same_inputs(small_split):
     assert len(first) == len("ds-") + 12
 
 
-def test_version_changes_when_a_day_is_rebuilt(small_split):
+def test_version_unchanged_when_only_created_at_changes(small_split):
     before = dataset_version(split_days())
     manifest_path = small_split.manifests_dir / "2014-10-23.json"
     manifest = json.loads(manifest_path.read_text())
     manifest["created_at"] = "2020-01-01T00:00:00+00:00"
     manifest_path.write_text(json.dumps(manifest, sort_keys=True))
 
+    assert dataset_version(split_days()) == before
+
+
+def test_version_changes_when_a_day_content_changes(small_split):
+    before = dataset_version(split_days())
+    frame = training_frame(DAY_ROWS[TRAIN[1]])
+    frame.loc[0, "click"] = 1 - frame.loc[0, "click"]
+    write_training_day(small_split, TRAIN[1], frame)
+
     assert dataset_version(split_days()) != before
+
+
+def test_manifest_without_fingerprint_rejected(small_split):
+    manifest_path = small_split.manifests_dir / "2014-10-23.json"
+    manifest = json.loads(manifest_path.read_text())
+    del manifest["content_fingerprint"]
+    manifest_path.write_text(json.dumps(manifest, sort_keys=True))
+
+    with pytest.raises(PipelineError, match="2014-10-23"):
+        dataset_version(split_days())
 
 
 def test_missing_day_manifest_raises_and_names_the_day(small_split):

@@ -19,6 +19,7 @@ from ctr_pipeline.contracts import (
     RAW_COLUMNS,
     RAW_SCHEMA,
 )
+from ctr_pipeline.fingerprint import day_fingerprint
 from ctr_pipeline.hourly_load import add_derived_columns
 
 _ids = itertools.count(1)
@@ -90,6 +91,7 @@ def write_training_day(settings: Settings, date: str, frame: pd.DataFrame) -> No
         "feature_version": FEATURE_VERSION,
         "rows": len(frame),
         "created_at": datetime.now(UTC).isoformat(),
+        "content_fingerprint": day_fingerprint(part_dir),
     }
     (settings.manifests_dir / f"{date}.json").write_text(json.dumps(manifest, sort_keys=True))
 
