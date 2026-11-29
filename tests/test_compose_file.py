@@ -99,3 +99,13 @@ def test_dockerignore_excludes_data_and_venvs() -> None:
     }
     for pattern in ("data/", ".venv/", ".git/"):
         assert pattern in lines, f".dockerignore must exclude {pattern}"
+
+
+def test_mlflow_accepts_the_service_name_and_localhost_only() -> None:
+    command = _services()["mlflow"]["command"]
+    entries = [str(item) for item in command if str(item).startswith("--allowed-hosts=")]
+    assert len(entries) == 1, "mlflow must set --allowed-hosts exactly once"
+    hosts = entries[0].split("=", 1)[1].split(",")
+    assert "mlflow:5000" in hosts, "Airflow tasks reach MLflow as mlflow:5000"
+    assert "localhost:*" in hosts, "the Mac reaches MLflow through localhost"
+    assert "*" not in hosts, "--allowed-hosts must not accept every host"
