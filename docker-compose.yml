@@ -26,6 +26,8 @@ x-airflow-common: &airflow-common
     # The scheduler and the API server must sign and check task tokens with the same
     # key. Make env generates it into .env.
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+    # Tasks run in the scheduler container and must reach the API server container by its service name.
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-api-server:8080/execution/
     # The repo and data/ are mounted, so a code change needs no image rebuild.
     PYTHONPATH: /opt/ctr/src
     CTR_REPO: /opt/ctr

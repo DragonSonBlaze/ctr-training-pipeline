@@ -62,6 +62,14 @@ def test_training_job_points_at_compose_services() -> None:
         assert host == "postgres", f"{name} monitoring DSN uses {host}, expected postgres"
 
 
+def test_tasks_reach_the_api_server_by_service_name() -> None:
+    env = _env("airflow-scheduler")
+    url = env["AIRFLOW__CORE__EXECUTION_API_SERVER_URL"]
+    assert url == "http://airflow-api-server:8080/execution/"
+    host = urlparse(url).hostname
+    assert host in _services(), f"Execution API host {host} is not a service in docker-compose.yml"
+
+
 def test_airflow_waits_for_init_and_postgres() -> None:
     services = _services()
     for name in RUNTIME_AIRFLOW_SERVICES:
