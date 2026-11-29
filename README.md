@@ -33,28 +33,76 @@ Each Airflow task is one command (`python -m ctr_pipeline <step>`), so every ste
 
 ## Results
 
-From one replay of 22 to 30 Oct on a laptop (Apple M4, 16 GB). Day D is scored on all of its rows; each model is fitted on a 15% uniform sample of the days before D.
+From one run of the `ctr_training` DAG in Docker Compose on a laptop (Apple M4, 16 GB), dataset version `ds-fdd1397b7602`. Every number below is read from MLflow, the dataset manifest or the Airflow task records of that run.
 
-| Day D | Training rows | Rows scored | Logistic AUC | Logistic log loss | Embedding AUC | Embedding log loss | Promoted |
-|---|---|---|---|---|---|---|---|
-| 23 Oct | 800,569 | 3,870,752 | 0.7248 | 0.4234 | 0.7264 | 0.4231 | embedding, v1 |
-| 24 Oct | 1,381,182 | 3,335,302 | 0.7373 | 0.4078 | 0.7409 | 0.4062 | embedding, v2 |
-| 25 Oct | 1,881,477 | 3,363,122 | 0.7449 | 0.4151 | 0.7494 | 0.4127 | embedding, v3 |
-| 26 Oct | 2,385,945 | 3,835,892 | 0.7401 | 0.4179 | 0.7472 | 0.4141 | embedding, v4 |
-| 27 Oct | 2,961,329 | 3,225,010 | 0.7536 | 0.4089 | 0.7607 | 0.4049 | embedding, v5 |
-| 28 Oct | 3,445,081 | 5,287,222 | 0.7621 | 0.3673 | 0.7681 | 0.3643 | embedding, v6 |
-| 29 Oct | 4,238,164 | 3,832,608 | 0.7499 | 0.3787 | 0.7583 | 0.3743 | embedding, v7 |
-| 30 Oct | 4,813,055 | 4,218,938 | 0.7445 | 0.3984 | 0.7560 | 0.3924 | embedding, v8 |
+**Splits by day**
 
-- **Promotion:** 23 Oct had no champion yet. On every later day the better candidate also beat the current champion's log loss on that day, so each day added one registry version.
-- **Calibration:** on 30 Oct the embedding model's mean predicted click rate was 0.1642 against an actual 0.1693.
-- **Run time:** one DAG run took 86 s on 22 Oct (no training yet) and grew to 279 s on 30 Oct as the training days add up.
-- **Drift:** the distance passed the 0.02 alert line twice, both on the site feature: 0.0255 on 23 Oct and 0.0240 on 28 Oct.
-- **Re-runs:** running all nine days a second time left the registry at the same 8 versions and the same champion. On 23 to 29 Oct the champion had been trained on that day, so it was kept without a comparison; on 30 Oct the retrained model matched it to the last digit of log loss.
+| Split | Days | Rows | Click rate | Rows used |
+|---|---|---|---|---|
+| Train | 22 to 27 Oct | 22,967,204 | 0.1754 | 3,445,081 (15% uniform sample) |
+| Validation | 28 Oct | 5,287,222 | 0.1522 | 1,321,806 (25% uniform sample) |
+| Test | 29 and 30 Oct | 8,051,546 | 0.1632 | all rows |
 
-![Grafana dashboard after the replay](docs/images/grafana-dashboard.png)
+**Test days (29 and 30 Oct, 8,051,546 rows)**
 
-`make alert-drill` writes one broken monitoring row per alert, waits for Grafana, then removes the rows. Measured run:
+| Model | AUC | Log loss | Mean predicted click rate | Actual click rate |
+|---|---|---|---|---|
+| Keras, best sweep trial | 0.7535 | 0.3856 | 0.1626 | 0.1632 |
+| scikit-learn logistic regression | 0.7466 | 0.3895 | 0.1664 | 0.1632 |
+
+There was no champion yet, so the Keras trial was registered as `ctr-model` version 1. The baseline lost on test log loss. Across 10 bins of predicted click rate (mean predictions from 0.013 to 0.403), the actual click rate of the Keras model's test rows stayed within 0.02 of the mean prediction in every bin.
+
+**Sweep** (validation log loss on 28 Oct; early stopping with patience 1, at most 4 epochs)
+
+| Trial | Embedding size | Hash buckets | Learning rate | Validation log loss | Epochs run | Best epoch |
+|---|---|---|---|---|---|---|
+| 0 | 8 | 2^18 | 0.001 | 0.36379 | 4 | 4 |
+| **1** | **8** | **2^18** | **0.003** | **0.36261** | **3** | **2** |
+| 2 | 8 | 2^20 | 0.001 | 0.36402 | 4 | 3 |
+| 3 | 8 | 2^20 | 0.003 | 0.36337 | 3 | 2 |
+| 4 | 16 | 2^18 | 0.001 | 0.36341 | 4 | 3 |
+| 5 | 16 | 2^18 | 0.003 | 0.36329 | 3 | 2 |
+| 6 | 16 | 2^20 | 0.001 | 0.36330 | 4 | 3 |
+| 7 | 16 | 2^20 | 0.003 | 0.36340 | 3 | 2 |
+
+The scikit-learn baseline scored 0.36576 on the same validation rows. The trials at learning rate 0.003 stopped after epoch 3, when validation loss rose, and kept their epoch 2 weights. Each trial's validation log loss is that of its best epoch.
+
+**Evidently drift** (200,000 sampled rows of the train days against 200,000 of the test days): 6 of 12 columns drifted.
+
+| Column | Test | Score | Drifted |
+|---|---|---|---|
+| site_prior_impr | Wasserstein distance (normed) | 1.476 | yes |
+| app_prior_impr | Wasserstein distance (normed) | 1.261 | yes |
+| app_ctr_smooth | Wasserstein distance (normed) | 0.191 | yes |
+| site_ctr_smooth | Wasserstein distance (normed) | 0.158 | yes |
+| device_prior_impr | Wasserstein distance (normed) | 0.157 | yes |
+| app_category | Jensen-Shannon distance | 0.112 | yes |
+| site_category | Jensen-Shannon distance | 0.068 | no |
+| device_ctr_smooth | Wasserstein distance (normed) | 0.055 | no |
+| device_conn_type | Jensen-Shannon distance | 0.034 | no |
+| C1 | Jensen-Shannon distance | 0.014 | no |
+| device_type | Jensen-Shannon distance | 0.012 | no |
+| banner_pos | Jensen-Shannon distance | 0.006 | no |
+
+The `*_prior_impr` columns count impressions since 21 Oct, so they are larger on later days by construction.
+
+**Run time** of a full run (the second run below, 59.9 minutes in total)
+
+| Task | Task instances | Time |
+|---|---|---|
+| wait_for_data | 1 | 2 min 2 s |
+| quality_checks | 10 | 3 min 27 s |
+| build_training_set | 9, one at a time | 38 min 30 s |
+| build_dataset | 1 | 46 s |
+| experiment | 1 | 12 min 2 s |
+| drift_report | 1 | 19 s |
+| register | 1 | 2 min 40 s |
+
+In the first run the nine training-set builds took 22 min 16 s; during the second, another project's tests were running on the same laptop.
+
+**Running it again.** A second full run produced identical metrics to the last digit (Keras test log loss 0.3856163698375701 both times). Its candidate tied the champion, so the champion was kept and the registry still holds one version. The dataset version did change (`ds-986dd6ba7fb1`): rebuilding the daily training sets writes new manifests with a new creation time, and the version hashes those manifests, although every split's row and click counts were the same.
+
+**Monitoring (extra).** Postgres and Grafana also keep per-run metrics with alerts. `make alert-drill` writes one broken monitoring row per alert, waits for Grafana, then removes the rows. Measured run:
 
 | Alert | Fired after | Back to normal after |
 |---|---|---|
