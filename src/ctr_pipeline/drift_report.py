@@ -32,6 +32,8 @@ DRIFT_COLUMNS: list[str] = NUMERIC_FEATURES + DRIFT_CATEGORICAL
 ARTIFACT_DIR = "drift"
 HTML_NAME = "data_drift.html"
 COLUMNS_NAME = "columns.json"
+# The drift sample loads this many times the target fraction, so a short sample is rare.
+DRIFT_SAMPLE_MARGIN = 1.05
 VALUE_DRIFT_TYPE = "evidently:metric_v2:ValueDrift"
 # Evidently reports a column's drift test as SUCCESS (no drift) or FAIL (drift detected).
 NO_DRIFT_STATUS = "SUCCESS"
@@ -46,14 +48,18 @@ class DriftSummary:
 
 
 def sample_split(version: str, split: str, rows: int, seed: int) -> pd.DataFrame:
-    """About `rows` rows of a split, sampled uniformly over its days.
+    """Exactly `rows` rows of a split: the rows with the smallest row hash.
 
-    The fraction comes from the row count in the dataset manifest, so the sample is close to
-    the target size without reading the whole split twice.
+    load_split returns its sample sorted by (row hash, id), so taking the first rows gives the
+    same rows whatever order the files were written in. The fraction loads a little more than
+    the target so the sample is rarely short; if it still is, every row is loaded instead.
     """
     split_rows = load_dataset_manifest(version)["splits"][split]["rows"]
-    fraction = min(1.0, rows / split_rows)
-    frame = load_split(version, split, DRIFT_COLUMNS, sample_fraction=fraction, seed=seed)
+    columns = ["id", *DRIFT_COLUMNS]
+    fraction = min(1.0, rows / split_rows * DRIFT_SAMPLE_MARGIN)
+    frame = load_split(version, split, columns, sample_fraction=fraction, seed=seed)
+    if len(frame) < min(rows, split_rows):
+        frame = load_split(version, split, columns, sample_fraction=1.0, seed=seed)
     return frame.head(rows)
 
 

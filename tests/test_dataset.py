@@ -168,3 +168,68 @@ def test_iter_split_batches_covers_every_row(small_split):
 
     assert all(len(batch) <= 50 for batch in batches)
     assert sum(len(batch) for batch in batches) == DAY_ROWS[TEST[0]]
+
+
+def test_sample_is_independent_of_row_order(small_split):
+    version = build_dataset().version
+    day = TRAIN[0]
+    original = training_frame(DAY_ROWS[day])
+    before = load_split(version, "train", ["id"])
+
+    shuffled = original.sample(frac=1, random_state=11)
+    assert shuffled["id"].tolist() != original["id"].tolist()
+    write_training_day(small_split, day, shuffled)
+    after = load_split(version, "train", ["id"])
+
+    pd.testing.assert_frame_equal(before, after)
+
+
+def test_sample_is_independent_of_part_files(small_split):
+    version = build_dataset().version
+    day = TRAIN[0]
+    before = load_split(version, "train", ["id"])
+
+    part_dir = small_split.training_dir / f"dt={day}"
+    frame = training_frame(DAY_ROWS[day])
+    (part_dir / "part-0.parquet").unlink()
+    third = len(frame) // 3 + 1
+    for index in range(3):
+        frame.iloc[index * third : (index + 1) * third].to_parquet(
+            part_dir / f"part-{index}.parquet", index=False
+        )
+    assert len(list(part_dir.glob("part-*.parquet"))) == 3
+    after = load_split(version, "train", ["id"])
+
+    pd.testing.assert_frame_equal(before, after)
+
+
+def test_sample_never_looks_at_the_label(small_split):
+    version = build_dataset().version
+    day = TRAIN[0]
+    before = load_split(version, "train", ["id"])
+
+    flipped = training_frame(DAY_ROWS[day])
+    flipped["click"] = 1 - flipped["click"]
+    write_training_day(small_split, day, flipped)
+    after = load_split(version, "train", ["id"])
+
+    pd.testing.assert_frame_equal(before, after)
+
+
+def test_sample_fraction_is_close(small_split, monkeypatch):
+    monkeypatch.setattr(config, "TRAIN_DAYS", (TRAIN[0],))
+    write_training_day(small_split, TRAIN[0], training_frame(20_000))
+    version = build_dataset().version
+
+    sample = load_split(version, "train", ["id"], sample_fraction=0.15)
+
+    assert abs(len(sample) / 20_000 - 0.15) <= 0.01
+
+
+def test_different_seed_gives_different_sample(small_split):
+    version = build_dataset().version
+
+    first = load_split(version, "train", ["id"], sample_fraction=0.5, seed=1)
+    second = load_split(version, "train", ["id"], sample_fraction=0.5, seed=2)
+
+    assert set(first["id"]) != set(second["id"])

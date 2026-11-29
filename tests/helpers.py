@@ -63,7 +63,8 @@ def training_frame(rows: int, click_every: int = 5) -> pd.DataFrame:
     The default gives a click rate of exactly 0.2.
     """
     clicks = (np.arange(rows) % click_every == 0).astype("int64")
-    frame = pd.DataFrame({"click": clicks})
+    # Training sets carry the raw id, and the sampler hashes it, so each row gets its own id.
+    frame = pd.DataFrame({"id": [f"id-{index}" for index in range(rows)], "click": clicks})
     for column in MODEL_INPUT_COLUMNS:
         frame[column] = np.zeros(rows, dtype="int64")
     # Every column any model reads, so a day can be scored by any model type.

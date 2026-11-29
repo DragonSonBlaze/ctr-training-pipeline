@@ -17,6 +17,7 @@ from ctr_pipeline.drift_report import (
     DRIFT_COLUMNS,
     build_report,
     run_drift_report,
+    sample_split,
     summarize,
 )
 from helpers import training_frame, write_training_day
@@ -106,3 +107,17 @@ def test_report_logged_to_parent_run(small_dataset):
     assert run.data.metrics["drifted_columns"] == summary.drifted_columns
     artifact_paths = {item.path for item in client.list_artifacts(parent_id, "drift")}
     assert artifact_paths == {"drift/data_drift.html", "drift/columns.json"}
+
+
+def test_drift_sample_is_exact_and_order_independent(small_dataset, mlflow_sandbox):
+    before = sample_split(small_dataset, "train", rows=50, seed=config.TRAIN_SAMPLE_SEED)
+    assert len(before) == 50
+
+    shuffled = drift_frame(DAY_ROWS[TRAIN[0]], seed=DAY_ROWS[TRAIN[0]]).sample(
+        frac=1, random_state=3
+    )
+    write_training_day(mlflow_sandbox, TRAIN[0], shuffled)
+    after = sample_split(small_dataset, "train", rows=50, seed=config.TRAIN_SAMPLE_SEED)
+
+    assert len(after) == 50
+    assert after["id"].tolist() == before["id"].tolist()

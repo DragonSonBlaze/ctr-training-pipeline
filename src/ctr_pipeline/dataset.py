@@ -6,6 +6,9 @@ and the sha256 of each day's manifest. The version follows the data and the feat
 not the build time: each day's manifest is hashed without created_at, and it carries a content
 fingerprint of the Parquet rows, so the same data gives the same version.
 
+Samples are chosen by a hash of each row's id, never by position, so the same ids are in the
+sample whatever order Spark wrote the files in. The sample is also put in a fixed order.
+
 Input:  data/training/v1/dt=D/ plus data/training/v1/_manifests/D.json
 Output: data/datasets/<version>/dataset.json
 """
@@ -21,9 +24,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pyarrow.compute as pc
 import pyarrow.dataset as ds
+from numpy.typing import ArrayLike
 
 from ctr_pipeline import config
 from ctr_pipeline.config import (
@@ -39,6 +44,10 @@ from ctr_pipeline.errors import MissingInputError, PipelineError
 logger = logging.getLogger(__name__)
 
 DATASET_FILE = "dataset.json"
+# A row is in a sample when its hash falls in the first fraction of these buckets.
+SAMPLE_BUCKETS = 1_000_000
+UINT64_MASK = 2**64 - 1
+ORDER_COLUMN = "row_hash"
 
 
 @dataclass(frozen=True)
@@ -214,6 +223,20 @@ def _default_sample_fraction(split: str) -> float | None:
     }[split]
 
 
+def row_hash(ids: ArrayLike, seed: int) -> np.ndarray:
+    """A uint64 hash of each row id under the seed. An id hashes the same in any file order."""
+    # pandas needs a 16-character key; masking first keeps a negative seed valid.
+    hash_key = f"{seed & UINT64_MASK:016x}"
+    return pd.util.hash_array(np.asarray(ids, dtype=object), hash_key=hash_key, categorize=False)
+
+
+def sample_mask(ids: ArrayLike, fraction: float, seed: int) -> np.ndarray:
+    """True for the rows kept at this fraction. The rule reads only the id, never the label."""
+    threshold = np.uint64(round(fraction * SAMPLE_BUCKETS))
+    buckets = row_hash(ids, seed) % np.uint64(SAMPLE_BUCKETS)
+    return buckets < threshold
+
+
 def load_split(
     version: str,
     split: str,
@@ -221,20 +244,27 @@ def load_split(
     sample_fraction: float | None = None,
     seed: int = TRAIN_SAMPLE_SEED,
 ) -> pd.DataFrame:
-    """Read a split's days one at a time, keeping a uniform sample of each day's rows.
+    """Read a split's days, keeping the rows whose id hash falls in the sample, in a fixed order.
 
-    Sampling is uniform over rows, never by label. Each day gets its own seed
-    (seed plus its position in the split), so a rerun samples the same rows.
+    Sampling is uniform over rows and never looks at the label. Rows are kept by hashing
+    their id, so the same ids are sampled whatever order Spark wrote the files in. The
+    sample is sorted by (row hash, id) over the whole split, so day boundaries and file order
+    do not change the order either. Only the requested columns are returned, and id is
+    read for hashing and returned only when asked for.
     """
     fraction = _default_sample_fraction(split) if sample_fraction is None else sample_fraction
     training_dir = get_settings().training_dir
+    read_columns = list(columns) if "id" in columns else [*columns, "id"]
     samples = []
-    for index, day in enumerate(_split_days_of(version, split)):
-        frame = pd.read_parquet(training_dir / f"dt={day}", columns=columns)
+    for day in _split_days_of(version, split):
+        frame = pd.read_parquet(training_dir / f"dt={day}", columns=read_columns)
         if fraction is not None:
-            frame = frame.sample(frac=fraction, random_state=seed + index)
+            frame = frame[sample_mask(frame["id"], fraction, seed)]
         samples.append(frame)
-    return pd.concat(samples, ignore_index=True)
+    combined = pd.concat(samples, ignore_index=True)
+    combined[ORDER_COLUMN] = row_hash(combined["id"], seed)
+    combined = combined.sort_values([ORDER_COLUMN, "id"], ignore_index=True)
+    return combined[list(columns)]
 
 
 def iter_split_batches(
