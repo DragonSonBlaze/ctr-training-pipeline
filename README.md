@@ -33,74 +33,73 @@ Each Airflow task is one command (`python -m ctr_pipeline <step>`), so every ste
 
 ## Results
 
-From one run of the `ctr_training` DAG in Docker Compose on a laptop (Apple M4, 16 GB), dataset version `ds-fdd1397b7602`. Every number below is read from MLflow, the dataset manifest or the Airflow task records of that run.
+From one run of the `ctr_training` DAG in Docker Compose on a laptop (Apple M4, 16 GB), dataset version `ds-77188fd09c1a`. Every number below is read from MLflow, the dataset manifest or the Airflow task records of that run.
 
 **Splits by day**
 
 | Split | Days | Rows | Click rate | Rows used |
 |---|---|---|---|---|
-| Train | 22 to 27 Oct | 22,967,204 | 0.1754 | 3,445,081 (15% uniform sample) |
-| Validation | 28 Oct | 5,287,222 | 0.1522 | 1,321,806 (25% uniform sample) |
+| Train | 22 to 27 Oct | 22,967,204 | 0.1754 | 3,445,314 (15% sample by id hash) |
+| Validation | 28 Oct | 5,287,222 | 0.1522 | 1,323,770 (25% sample by id hash) |
 | Test | 29 and 30 Oct | 8,051,546 | 0.1632 | all rows |
 
 **Test days (29 and 30 Oct, 8,051,546 rows)**
 
 | Model | AUC | Log loss | Mean predicted click rate | Actual click rate |
 |---|---|---|---|---|
-| Keras, best sweep trial | 0.7535 | 0.3856 | 0.1626 | 0.1632 |
-| scikit-learn logistic regression | 0.7466 | 0.3895 | 0.1664 | 0.1632 |
+| Keras, best sweep trial | 0.7532 | 0.3860 | 0.1584 | 0.1632 |
+| scikit-learn logistic regression | 0.7464 | 0.3897 | 0.1663 | 0.1632 |
+| Registered champion (version 1) | | 0.3856 | | 0.1632 |
 
-There was no champion yet, so the Keras trial was registered as `ctr-model` version 1. The baseline lost on test log loss. Across 10 bins of predicted click rate (mean predictions from 0.013 to 0.403), the actual click rate of the Keras model's test rows stayed within 0.02 of the mean prediction in every bin.
+The Keras trial beat the baseline, but not the champion: version 1, registered by an earlier run of the pipeline (before training rows were sampled by id hash), scores 0.3856 on the same test rows. So nothing new was registered. Across 10 bins of predicted click rate, the Keras model's mean prediction and the actual click rate differ by at most 0.025, the largest gap being in the top bin (0.399 predicted, 0.424 actual).
 
 **Sweep** (validation log loss on 28 Oct; early stopping with patience 1, at most 4 epochs)
 
 | Trial | Embedding size | Hash buckets | Learning rate | Validation log loss | Epochs run | Best epoch |
 |---|---|---|---|---|---|---|
-| 0 | 8 | 2^18 | 0.001 | 0.36379 | 4 | 4 |
-| **1** | **8** | **2^18** | **0.003** | **0.36261** | **3** | **2** |
-| 2 | 8 | 2^20 | 0.001 | 0.36402 | 4 | 3 |
-| 3 | 8 | 2^20 | 0.003 | 0.36337 | 3 | 2 |
-| 4 | 16 | 2^18 | 0.001 | 0.36341 | 4 | 3 |
-| 5 | 16 | 2^18 | 0.003 | 0.36329 | 3 | 2 |
-| 6 | 16 | 2^20 | 0.001 | 0.36330 | 4 | 3 |
-| 7 | 16 | 2^20 | 0.003 | 0.36340 | 3 | 2 |
+| 0 | 8 | 2^18 | 0.001 | 0.36430 | 4 | 4 |
+| 1 | 8 | 2^18 | 0.003 | 0.36382 | 3 | 2 |
+| 2 | 8 | 2^20 | 0.001 | 0.36466 | 4 | 3 |
+| **3** | **8** | **2^20** | **0.003** | **0.36365** | **3** | **2** |
+| 4 | 16 | 2^18 | 0.001 | 0.36415 | 4 | 3 |
+| 5 | 16 | 2^18 | 0.003 | 0.36381 | 2 | 1 |
+| 6 | 16 | 2^20 | 0.001 | 0.36410 | 4 | 3 |
+| 7 | 16 | 2^20 | 0.003 | 0.36370 | 3 | 2 |
 
-The scikit-learn baseline scored 0.36576 on the same validation rows. The trials at learning rate 0.003 stopped after epoch 3, when validation loss rose, and kept their epoch 2 weights. Each trial's validation log loss is that of its best epoch.
+The scikit-learn baseline scored 0.36621 on the same validation rows. A trial stops one epoch after validation loss rises and keeps its best epoch's weights; each trial's validation log loss is that of its best epoch.
 
 **Evidently drift** (200,000 sampled rows of the train days against 200,000 of the test days): 6 of 12 columns drifted.
 
 | Column | Test | Score | Drifted |
 |---|---|---|---|
-| site_prior_impr | Wasserstein distance (normed) | 1.476 | yes |
-| app_prior_impr | Wasserstein distance (normed) | 1.261 | yes |
-| app_ctr_smooth | Wasserstein distance (normed) | 0.191 | yes |
-| site_ctr_smooth | Wasserstein distance (normed) | 0.158 | yes |
-| device_prior_impr | Wasserstein distance (normed) | 0.157 | yes |
-| app_category | Jensen-Shannon distance | 0.112 | yes |
-| site_category | Jensen-Shannon distance | 0.068 | no |
-| device_ctr_smooth | Wasserstein distance (normed) | 0.055 | no |
+| site_prior_impr | Wasserstein distance (normed) | 1.471 | yes |
+| app_prior_impr | Wasserstein distance (normed) | 1.260 | yes |
+| app_ctr_smooth | Wasserstein distance (normed) | 0.193 | yes |
+| device_prior_impr | Wasserstein distance (normed) | 0.159 | yes |
+| site_ctr_smooth | Wasserstein distance (normed) | 0.157 | yes |
+| app_category | Jensen-Shannon distance | 0.110 | yes |
+| site_category | Jensen-Shannon distance | 0.067 | no |
+| device_ctr_smooth | Wasserstein distance (normed) | 0.050 | no |
 | device_conn_type | Jensen-Shannon distance | 0.034 | no |
-| C1 | Jensen-Shannon distance | 0.014 | no |
-| device_type | Jensen-Shannon distance | 0.012 | no |
-| banner_pos | Jensen-Shannon distance | 0.006 | no |
+| C1 | Jensen-Shannon distance | 0.016 | no |
+| device_type | Jensen-Shannon distance | 0.013 | no |
+| banner_pos | Jensen-Shannon distance | 0.005 | no |
 
 The `*_prior_impr` columns count impressions since 21 Oct, so they are larger on later days by construction.
 
-**Run time** of a full run (the second run below, 59.9 minutes in total)
+**Run time** (29 min 45 s in total)
 
 | Task | Task instances | Time |
 |---|---|---|
-| wait_for_data | 1 | 2 min 2 s |
-| quality_checks | 10 | 3 min 27 s |
-| build_training_set | 9, one at a time | 38 min 30 s |
-| build_dataset | 1 | 46 s |
-| experiment | 1 | 12 min 2 s |
-| drift_report | 1 | 19 s |
-| register | 1 | 2 min 40 s |
+| wait_for_data | 1 | 1 min 25 s |
+| quality_checks | 10 | 1 min 46 s |
+| build_training_set | 9, one at a time | 14 min 24 s |
+| build_dataset | 1 | 11 s |
+| experiment | 1 | 9 min 50 s |
+| drift_report | 1 | 29 s |
+| register | 1 | 1 min 36 s |
 
-In the first run the nine training-set builds took 22 min 16 s; during the second, another project's tests were running on the same laptop.
-
-**Running it again.** A second full run produced identical metrics to the last digit (Keras test log loss 0.3856163698375701 both times). Its candidate tied the champion, so the champion was kept and the registry still holds one version. The dataset version did change (`ds-986dd6ba7fb1`): rebuilding the daily training sets writes new manifests with a new creation time, and the version hashes those manifests, although every split's row and click counts were the same.
+**Running it again.** A second full run rebuilt every day's training set and gave the same dataset version, `ds-77188fd09c1a`, because the version hashes each day's content fingerprint and feature settings rather than when the files were written. Its validation and test metrics matched the first run to the last digit (best trial test log loss 0.386016678784144 both times), and the registry still holds one version.
 
 **Monitoring (extra).** Postgres and Grafana also keep per-run metrics with alerts. `make alert-drill` writes one broken monitoring row per alert, waits for Grafana, then removes the rows. Measured run:
 
