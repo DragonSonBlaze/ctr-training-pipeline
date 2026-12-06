@@ -33,7 +33,7 @@ Each Airflow task is one command (`python -m ctr_pipeline <step>`), so every ste
 
 ## Results
 
-From one run of the `ctr_training` DAG in Docker Compose on a laptop (Apple M4, 16 GB), dataset version `ds-77188fd09c1a`. Every number below is read from MLflow, the dataset manifest or the Airflow task records of that run.
+From one run of the `ctr_training` DAG in Docker Compose on a laptop (Apple M4, 16 GB), starting from an empty model registry, dataset version `ds-77188fd09c1a`. Every number below is read from MLflow, the dataset manifest or the Airflow task records of that run.
 
 **Splits by day**
 
@@ -49,9 +49,8 @@ From one run of the `ctr_training` DAG in Docker Compose on a laptop (Apple M4, 
 |---|---|---|---|---|
 | Keras, best sweep trial | 0.7532 | 0.3860 | 0.1584 | 0.1632 |
 | scikit-learn logistic regression | 0.7464 | 0.3897 | 0.1663 | 0.1632 |
-| Registered champion (version 1) | | 0.3856 | | 0.1632 |
 
-The Keras trial beat the baseline, but not the champion: version 1, registered by an earlier run of the pipeline (before training rows were sampled by id hash), scores 0.3856 on the same test rows. So nothing new was registered. Across 10 bins of predicted click rate, the Keras model's mean prediction and the actual click rate differ by at most 0.025, the largest gap being in the top bin (0.399 predicted, 0.424 actual).
+The registry was empty, so the Keras trial, which had the lower test log loss of the two candidates, was registered as `ctr-model` version 1 and became the champion. The Keras model wins on log loss and AUC, but its mean prediction is 2.9% below the actual click rate, against 1.9% above for the baseline. Across 10 bins of predicted click rate, the Keras model's mean prediction and the actual click rate differ by at most 0.025, the largest gap being in the top bin (0.399 predicted, 0.424 actual).
 
 **Sweep** (validation log loss on 28 Oct; early stopping with patience 1, at most 4 epochs)
 
@@ -87,21 +86,21 @@ The scikit-learn baseline scored 0.36621 on the same validation rows. A trial st
 
 The `*_prior_impr` columns count impressions since 21 Oct, so they are larger on later days by construction.
 
-**Run time** (29 min 45 s in total)
+**Run time** (30 min 2 s in total)
 
 | Task | Task instances | Time |
 |---|---|---|
-| wait_for_data | 1 | 1 min 25 s |
-| quality_checks | 10 | 1 min 46 s |
-| build_training_set | 9, one at a time | 14 min 24 s |
-| build_dataset | 1 | 11 s |
-| experiment | 1 | 9 min 50 s |
-| drift_report | 1 | 29 s |
-| register | 1 | 1 min 36 s |
+| wait_for_data | 1 | 1 min 38 s |
+| quality_checks | 10 | 2 min 26 s |
+| build_training_set | 9, one at a time | 13 min 44 s |
+| build_dataset | 1 | 12 s |
+| experiment | 1 | 10 min 17 s |
+| drift_report | 1 | 32 s |
+| register | 1 | 1 min 10 s |
 
-**Running it again.** A second full run rebuilt every day's training set and gave the same dataset version, `ds-77188fd09c1a`, because the version hashes each day's content fingerprint and feature settings rather than when the files were written. Its validation and test metrics matched the first run to the last digit (best trial test log loss 0.386016678784144 both times), and the registry still holds one version.
+**Running it again.** A second full run rebuilt every day's training set and gave the same dataset version, `ds-77188fd09c1a`, because the version hashes each day's content fingerprint and feature settings rather than when the files were written. Its validation and test metrics matched the first run to the last digit (best trial test log loss 0.386016678784144 both times), and its candidate tied the champion, so the registry still holds one version.
 
-**Monitoring (extra).** Postgres and Grafana also keep per-run metrics with alerts. `make alert-drill` writes one broken monitoring row per alert, waits for Grafana, then removes the rows. Measured run:
+**Monitoring (extra).** Postgres and Grafana also keep per-run metrics with alerts. The DAG does not run the older per-day drift step, so the Grafana drift panel and its alert stay empty on pipeline runs; the drill below writes test rows to show each alert works. `make alert-drill` writes one broken monitoring row per alert, waits for Grafana, then removes the rows. Measured run:
 
 | Alert | Fired after | Back to normal after |
 |---|---|---|
